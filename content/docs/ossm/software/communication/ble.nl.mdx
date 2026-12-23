@@ -296,6 +296,73 @@ Zie [OSSM.h](https://github.com/researchanddesire/OSSM/blob/main/software/firmwa
 - Periodieke meldingen elke 1000 ms als er geen statuswijziging plaatsvindt
 - Meldingen stoppen als er geen clients zijn verbonden
 
+#### Live positiestream
+
+Vanaf firmware 1.0.73 stuurt de OSSM ook doorlopend waar hij zich bevindt, op een schaal die in elke modus gelijk blijft.
+
+**De stream starten**
+
+De stream heeft de besturingstoestemming (`lease`) nodig, die maar één apparaat tegelijk kan hebben.
+
+1. Abonneer u op `522b443a-4f53-534d-1100-420badbabe69` (antwoorden) en `522b443a-4f53-534d-2300-420badbabe69` (stream).
+2. Vraag de toestemming aan. Schrijf dit naar het primaire commandokenmerk. `ttl` is in seconden, hoogstens 30:
+
+```json
+{ "v": 1, "id": 1, "op": "control.acquire", "args": { "ttl": 30 } }
+```
+
+3. Lees `result.lease` in het antwoord. Stuur dat getal mee met elk volgend verzoek.
+4. Start de stream. `rateHz` kan 1 tot 100 zijn:
+
+```json
+{
+  "v": 1,
+  "id": 2,
+  "op": "stream.start",
+  "path": "motion.position",
+  "lease": 1234567890,
+  "args": { "rateHz": 20 }
+}
+```
+
+5. Verleng de toestemming elke 10 seconden. De stream stopt als de toestemming verloopt:
+
+```json
+{
+  "v": 1,
+  "id": 3,
+  "op": "control.renew",
+  "lease": 1234567890,
+  "args": { "ttl": 30 }
+}
+```
+
+Geef elk verzoek een nieuwe `id`. Het antwoord herhaalt dat getal.
+
+**Een meting lezen**
+
+Elke melding begint met een header van 20 bytes (little endian), gevolgd door de meting als JSON:
+
+| Bytes | Inhoud |
+| ----- | ------- |
+| 0 | Protocolversie, 1 |
+| 1 | Nummer van de stream |
+| 2-3 | Vlaggen. Bit 0 staat aan als de inhoud JSON is |
+| 4-5 | Aantal metingen |
+| 6-7 | Lengte van de inhoud |
+| 8-11 | Volgnummer |
+| 12-15 | Tijd sinds de start van de OSSM, in milliseconden |
+| 16-19 | Tot nu toe weggevallen metingen |
+
+| Veld | Betekenis |
+| ----- | ------- |
+| `extensionMm` | Afstand tot de rustpositie na het homen in mm. 0 is volledig ingetrokken en de waarde loopt op tot volledig uitgeschoven |
+| `travelMm` | De hele slaglengte in mm, zoals het homen die heeft gemeten. 0 zolang de OSSM nog niet gehomed is |
+| `positionMm` | Dezelfde positie in het assenstelsel van de laatst gebruikte modus. Het teken en het nulpunt veranderen met de modus, gebruik daarom liever `extensionMm` |
+| `positionSource` | `rs485` als de motor zijn positie doorgeeft, `stepper` als die uit de stappen wordt geteld |
+
+`100 * extensionMm / travelMm` is de positie als percentage van de slaglengte.
+
 ### Kenmerken van patrooninformatie
 
 #### Kenmerk van de patroonlijst
@@ -371,21 +438,21 @@ In de streamingmodus (`go:streaming`) accepteert de OSSM real-time positieopdrac
 **Voorbeeldopdrachten**
 
 ```
-stream:0:200      # Move to 0% (retracted) in 200ms
-stream:100:150    # Move to 100% (extended) in 150ms
+stream:0:200      # Move to 0% (extended) in 200ms
+stream:100:150    # Move to 100% (retracted) in 150ms
 stream:50:300     # Move to 50% (mid-stroke) in 300ms
 ```
 
 **Hoe het werkt**
 
 1. Ga naar de streamingmodus met `go:streaming`
-2. De OSSM homet naar positie 0 (volledig ingetrokken)
+2. Heeft de OSSM nog niet gehomed, dan doet hij dat eerst en keert hij terug naar het menu. Wacht op de status `menu.idle` en stuur dan opnieuw `go:streaming`
 3. Verzend `stream:<pos>:<time>`-opdrachten om beweging te besturen
 4. De firmware berekent de vereiste snelheid om de doelpositie binnen de opgegeven tijd te bereiken
 5. De beweging gebruikt maximale versnelling voor een responsief gevoel
 
 <Note>
-Positie 0 staat voor volledig ingetrokken (thuis), en positie 100 staat voor volledig uitgeschoven. De tijdparameter geeft aan hoe lang de beweging moet duren, waardoor de OSSM de juiste snelheid kan berekenen voor een soepele weergave.
+De posities lopen zoals in een funscript: 0 is het verst uitgeschoven punt van de slag en 100 het verst ingetrokken punt. De instellingen `stroke` en `depth` bepalen waar die twee punten op de rail liggen. De tijdparameter geeft aan hoe lang de beweging moet duren, waardoor de OSSM de juiste snelheid kan berekenen voor een soepele weergave.
 </Note>
 
 **Vereisten**
@@ -457,7 +524,7 @@ FTS gebruikt een compact binair formaat in plaats van tekstopdrachten:
 | 1 | Tijd hoge byte | MSB van tijd in ms |
 | 2 | Tijd lage byte | LSB van tijd in ms |
 
-**Positietoewijzing**: 0 = volledig ingetrokken, 180 = volledig uitgeschoven
+**Positietoewijzing**: 0 = verst uitgeschoven punt van de slag, 180 = verst ingetrokken punt
 
 **Tijdnotatie**: 16-bit geheel getal zonder teken in big-endian (volgorde van netwerkbytes)
 
@@ -523,12 +590,14 @@ De OSSM gebruikt een gestructureerde UUID-naamruimte voor georganiseerde uitbrei
 522b443a-4f53-534d-1000-420badbabe69  # Primary command
 522b443a-4f53-534d-1010-420badbabe69  # Speed knob configuration
 522b443a-4f53-534d-1020-420badbabe69  # WiFi configuration
+522b443a-4f53-534d-1100-420badbabe69  # Antwoorden op JSON-verzoeken
 ```
 </Tab>
 
 <Tab title="Toestand (0x2xxx)">
 ```
 522b443a-4f53-534d-2000-420badbabe69  # Current state
+522b443a-4f53-534d-2300-420badbabe69  # Live positiestream
 ```
 </Tab>
 

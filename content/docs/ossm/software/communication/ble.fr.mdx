@@ -296,6 +296,73 @@ Pour l'implémentation complète de la machine d'état, voir [OSSM.h](https://gi
 - Notifications périodiques toutes les 1 000 ms lorsqu'aucun changement d'état ne se produit
 - Les notifications s'arrêtent lorsqu'aucun client n'est connecté
 
+#### Flux de position en direct
+
+À partir du firmware 1.0.73, l'OSSM transmet aussi sa position en continu, sur une échelle qui reste la même dans tous les modes.
+
+**Démarrer le flux**
+
+Le flux nécessite le bail de contrôle (`lease`), qu'un seul appareil à la fois peut détenir.
+
+1. Abonnez-vous à `522b443a-4f53-534d-1100-420badbabe69` (réponses) et à `522b443a-4f53-534d-2300-420badbabe69` (flux).
+2. Obtenez le bail. Écrivez ceci dans la caractéristique de commande principale. `ttl` est en secondes, 30 au maximum :
+
+```json
+{ "v": 1, "id": 1, "op": "control.acquire", "args": { "ttl": 30 } }
+```
+
+3. Lisez `result.lease` dans la réponse. Envoyez ce nombre avec chaque requête suivante.
+4. Démarrez le flux. `rateHz` peut aller de 1 à 100 :
+
+```json
+{
+  "v": 1,
+  "id": 2,
+  "op": "stream.start",
+  "path": "motion.position",
+  "lease": 1234567890,
+  "args": { "rateHz": 20 }
+}
+```
+
+5. Renouvelez le bail toutes les 10 secondes. Le flux s'arrête quand le bail expire :
+
+```json
+{
+  "v": 1,
+  "id": 3,
+  "op": "control.renew",
+  "lease": 1234567890,
+  "args": { "ttl": 30 }
+}
+```
+
+Donnez à chaque requête un nouvel `id`. La réponse reprend ce nombre.
+
+**Lire une mesure**
+
+Chaque notification commence par un en-tête de 20 octets (little endian), suivi de la mesure en JSON :
+
+| Octets | Contenu |
+| ----- | ------- |
+| 0 | Version du protocole, 1 |
+| 1 | Numéro du flux |
+| 2-3 | Indicateurs. Le bit 0 est à 1 quand les données sont en JSON |
+| 4-5 | Nombre de mesures |
+| 6-7 | Longueur des données |
+| 8-11 | Numéro de séquence |
+| 12-15 | Temps écoulé depuis le démarrage de l'OSSM, en millisecondes |
+| 16-19 | Mesures perdues jusqu'ici |
+
+| Champ | Signification |
+| ----- | ------- |
+| `extensionMm` | Distance en mm depuis la position de repos après la prise de référence. 0 correspond à une rétraction complète, et la valeur augmente jusqu'à l'extension complète |
+| `travelMm` | La course totale en mm, mesurée par la prise de référence. 0 tant que l'OSSM n'a pas fait sa prise de référence |
+| `positionMm` | La même position dans le repère du dernier mode utilisé. Son signe et son point zéro changent avec le mode : préférez `extensionMm` |
+| `positionSource` | `rs485` quand le moteur communique sa position, `stepper` quand elle est comptée à partir des pas |
+
+`100 * extensionMm / travelMm` donne la position en pourcentage de la course.
+
 ### Caractéristiques des informations sur les motifs
 
 #### Caractéristique de la liste des motifs
@@ -371,21 +438,21 @@ En mode streaming (`go:streaming`), l'OSSM accepte les commandes de position en 
 **Exemples de commandes**
 
 ```
-stream:0:200      # Move to 0% (retracted) in 200ms
-stream:100:150    # Move to 100% (extended) in 150ms
+stream:0:200      # Move to 0% (extended) in 200ms
+stream:100:150    # Move to 100% (retracted) in 150ms
 stream:50:300     # Move to 50% (mid-stroke) in 300ms
 ```
 
 **Comment ça marche**
 
 1. Entrez en mode streaming avec `go:streaming`
-2. L'OSSM effectue son référencement jusqu’à la position 0 (complètement rétractée)
+2. Si l'OSSM n'a pas encore fait son référencement, il le fait d'abord et revient au menu. Attendez l'état `menu.idle`, puis envoyez de nouveau `go:streaming`
 3. Envoyez des commandes `stream:<pos>:<time>` pour contrôler le mouvement
 4. Le firmware calcule la vitesse requise pour atteindre la position cible dans le temps spécifié
 5. Le mouvement utilise une accélération maximale pour une sensation de réactivité
 
 <Note>
-La position 0 correspond à une rétraction complète (position d’origine) et la position 100 à une extension complète. Le paramètre de temps indique la durée du mouvement, permettant à l’OSSM de calculer la vitesse appropriée pour une lecture fluide.
+Les positions suivent le même sens que dans un funscript : 0 est le point le plus étendu de la course et 100 le point le plus rétracté. Les réglages `stroke` et `depth` déterminent où se trouvent ces deux points sur le rail. Le paramètre de temps indique la durée du mouvement, permettant à l’OSSM de calculer la vitesse appropriée pour une lecture fluide.
 </Note>
 
 **Exigences**
@@ -457,7 +524,7 @@ FTS utilise un format binaire compact plutôt que des commandes texte :
 | 1 | Octet de poids fort du temps | MSB du temps en ms |
 | 2 | Octet de poids faible du temps | LSB du temps en ms |
 
-**Mappage de position** : 0 = entièrement rétracté, 180 = entièrement étendu
+**Mappage de position** : 0 = point le plus étendu de la course, 180 = point le plus rétracté
 
 **Format du temps/de la durée** : entier non signé de 16 bits en gros-boutiste (ordre des octets du réseau)
 
@@ -523,12 +590,14 @@ L'OSSM utilise un espace de noms UUID structuré pour une expansion organisée.
 522b443a-4f53-534d-1000-420badbabe69  # Primary command
 522b443a-4f53-534d-1010-420badbabe69  # Speed knob configuration
 522b443a-4f53-534d-1020-420badbabe69  # WiFi configuration
+522b443a-4f53-534d-1100-420badbabe69  # Réponses aux requêtes JSON
 ```
 </Tab>
 
 <Tab title="État (0x2xxx)">
 ```
 522b443a-4f53-534d-2000-420badbabe69  # Current state
+522b443a-4f53-534d-2300-420badbabe69  # Flux de position en direct
 ```
 </Tab>
 

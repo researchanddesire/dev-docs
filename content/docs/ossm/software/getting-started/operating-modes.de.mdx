@@ -156,7 +156,7 @@ Der Streaming-Modus ermöglicht es externen Anwendungen, Echtzeit-Positionsbefeh
 ### So funktioniert Streaming
 
 1. Wählen Sie **Streaming** aus dem Hauptmenü (oder senden Sie `go:streaming` über BLE)
-2. Das OSSM führt eine Referenzfahrt auf Position 0 (vollständig eingefahren) durch und wartet auf Befehle
+2. Hat das OSSM noch keine Referenzfahrt gemacht, macht es zuerst eine und kehrt ins Hauptmenü zurück. Wählen Sie dann erneut **Streaming**
 3. Externe Anwendungen senden `stream:<position>:<time>`-Befehle
 4. Das OSSM fährt innerhalb der vorgegebenen Zeit jede Zielposition an
 5. Das Display zeigt den aktuellen Streaming-Status an
@@ -167,7 +167,7 @@ sequenceDiagram
     participant OSSM as OSSM
 
     App->>OSSM: go:streaming
-    OSSM->>OSSM: Home to position 0
+    OSSM->>OSSM: Home, if not homed yet
     loop Playback
         App->>OSSM: stream:pos:time
         OSSM->>OSSM: Calculate speed, move

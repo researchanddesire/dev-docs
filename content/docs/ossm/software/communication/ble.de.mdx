@@ -296,6 +296,73 @@ Die vollständige Implementierung des Zustandsautomaten finden Sie unter [OSSM.h
 - Regelmäßige Benachrichtigungen alle 1000 ms, wenn keine Statusänderung auftritt
 - Benachrichtigungen werden gestoppt, wenn keine Clients verbunden sind
 
+#### Live-Positionsstream
+
+Ab Firmware 1.0.73 überträgt das OSSM auch laufend, wo es sich befindet, auf einer Skala, die in jedem Modus gleich bleibt.
+
+**Stream starten**
+
+Der Stream benötigt die Steuerungsfreigabe (`lease`), die immer nur ein Gerät halten kann.
+
+1. Abonnieren Sie `522b443a-4f53-534d-1100-420badbabe69` (Antworten) und `522b443a-4f53-534d-2300-420badbabe69` (Stream).
+2. Holen Sie sich die Freigabe. Schreiben Sie dies in das primäre Befehlsmerkmal. `ttl` gilt in Sekunden, höchstens 30:
+
+```json
+{ "v": 1, "id": 1, "op": "control.acquire", "args": { "ttl": 30 } }
+```
+
+3. Lesen Sie `result.lease` in der Antwort. Senden Sie diese Zahl bei jeder weiteren Anfrage mit.
+4. Starten Sie den Stream. `rateHz` kann 1 bis 100 sein:
+
+```json
+{
+  "v": 1,
+  "id": 2,
+  "op": "stream.start",
+  "path": "motion.position",
+  "lease": 1234567890,
+  "args": { "rateHz": 20 }
+}
+```
+
+5. Erneuern Sie die Freigabe alle 10 Sekunden. Der Stream endet, wenn die Freigabe abläuft:
+
+```json
+{
+  "v": 1,
+  "id": 3,
+  "op": "control.renew",
+  "lease": 1234567890,
+  "args": { "ttl": 30 }
+}
+```
+
+Geben Sie jeder Anfrage eine neue `id`. Die Antwort wiederholt diese Zahl.
+
+**Messwert lesen**
+
+Jede Benachrichtigung beginnt mit einem 20 Byte langen Header (Little Endian), danach folgt der Messwert als JSON:
+
+| Bytes | Inhalt |
+| ----- | ------- |
+| 0 | Protokollversion, 1 |
+| 1 | Nummer des Streams |
+| 2-3 | Flags. Bit 0 ist gesetzt, wenn die Nutzdaten JSON sind |
+| 4-5 | Anzahl der Messwerte |
+| 6-7 | Länge der Nutzdaten |
+| 8-11 | Laufende Nummer |
+| 12-15 | Zeit seit dem Start des OSSM in Millisekunden |
+| 16-19 | Bisher ausgelassene Messwerte |
+
+| Feld | Bedeutung |
+| ----- | ------- |
+| `extensionMm` | Abstand von der Ruheposition nach dem Homing in mm. 0 ist vollständig eingefahren, der Wert wächst bis vollständig ausgefahren |
+| `travelMm` | Der gesamte Weg in mm, wie ihn das Homing gemessen hat. 0, solange das OSSM noch kein Homing abgeschlossen hat |
+| `positionMm` | Dieselbe Position im Bezugssystem des zuletzt verwendeten Modus. Vorzeichen und Nullpunkt wechseln mit dem Modus, nutzen Sie daher besser `extensionMm` |
+| `positionSource` | `rs485`, wenn der Motor seine Position meldet, `stepper`, wenn sie aus den Schritten gezählt wird |
+
+`100 * extensionMm / travelMm` ist die Position in Prozent des Weges.
+
 ### Musterinformationsmerkmale
 
 #### Merkmal der Musterliste
@@ -371,21 +438,21 @@ Im Streaming-Modus (`go:streaming`) akzeptiert das OSSM Echtzeit-Positionsbefehl
 **Beispielbefehle**
 
 ```
-stream:0:200      # Move to 0% (retracted) in 200ms
-stream:100:150    # Move to 100% (extended) in 150ms
+stream:0:200      # Move to 0% (extended) in 200ms
+stream:100:150    # Move to 100% (retracted) in 150ms
 stream:50:300     # Move to 50% (mid-stroke) in 300ms
 ```
 
 **Wie es funktioniert**
 
 1. Wechseln Sie mit `go:streaming` in den Streaming-Modus
-2. Das OSSM fährt Position 0 an (vollständig eingefahren)
+2. Hat das OSSM noch keine Referenzfahrt gemacht, macht es zuerst eine und kehrt ins Menü zurück. Warten Sie auf den Zustand `menu.idle` und senden Sie dann erneut `go:streaming`
 3. Senden Sie `stream:<pos>:<time>`-Befehle, um die Bewegung zu steuern
 4. Die Firmware berechnet die erforderliche Geschwindigkeit, um die Zielposition innerhalb der vorgegebenen Zeit zu erreichen
 5. Die Bewegung nutzt maximale Beschleunigung für ein reaktionsfreudiges Gefühl
 
 <Note>
-Position 0 bedeutet vollständig eingefahren (Home), und Position 100 bedeutet vollständig ausgefahren. Der Zeitparameter gibt an, wie lange die Bewegung dauern sollte, sodass der OSSM die geeignete Geschwindigkeit für eine reibungslose Wiedergabe berechnen kann.
+Die Positionen laufen wie in einem Funscript: 0 ist der am weitesten ausgefahrene Punkt des Hubs, 100 der am weitesten eingefahrene. Wo diese beiden Punkte auf der Schiene liegen, bestimmen die Einstellungen `stroke` und `depth`. Der Zeitparameter gibt an, wie lange die Bewegung dauern sollte, sodass der OSSM die geeignete Geschwindigkeit für eine reibungslose Wiedergabe berechnen kann.
 </Note>
 
 **Anforderungen**
@@ -457,7 +524,7 @@ FTS verwendet ein kompaktes Binärformat anstelle von Textbefehlen:
 | 1 | Zeit High-Byte | MSB der Zeit in ms |
 | 2 | Zeit-Low-Byte | LSB der Zeit in ms |
 
-**Positionszuordnung**: 0 = vollständig eingefahren, 180 = vollständig ausgefahren
+**Positionszuordnung**: 0 = am weitesten ausgefahrener Punkt des Hubs, 180 = am weitesten eingefahrener Punkt
 
 **Zeitformat**: 16-Bit-Ganzzahl ohne Vorzeichen im Big-Endian (Netzwerk-Byte-Reihenfolge)
 
@@ -523,12 +590,14 @@ Das OSSM verwendet einen strukturierten UUID-Namespace für die organisierte Erw
 522b443a-4f53-534d-1000-420badbabe69  # Primary command
 522b443a-4f53-534d-1010-420badbabe69  # Speed knob configuration
 522b443a-4f53-534d-1020-420badbabe69  # WiFi configuration
+522b443a-4f53-534d-1100-420badbabe69  # Antworten auf JSON-Anfragen
 ```
 </Tab>
 
 <Tab title="Status (0x2xxx)">
 ```
 522b443a-4f53-534d-2000-420badbabe69  # Current state
+522b443a-4f53-534d-2300-420badbabe69  # Live-Positionsstream
 ```
 </Tab>
 

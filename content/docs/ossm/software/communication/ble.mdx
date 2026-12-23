@@ -296,6 +296,73 @@ For the complete state machine implementation, see [OSSM.h](https://github.com/r
 - Periodic notifications every 1000ms when no state change occurs
 - Notifications stop when no clients are connected
 
+#### Live position stream
+
+Firmware 1.0.73 and newer also streams where the OSSM is, on one scale that stays the same in every mode.
+
+**Start the stream**
+
+The stream needs the control lease, which one device at a time can hold.
+
+1. Subscribe to `522b443a-4f53-534d-1100-420badbabe69` (answers) and `522b443a-4f53-534d-2300-420badbabe69` (stream).
+2. Take the lease. Write this to the primary command characteristic. `ttl` is in seconds, 30 at most:
+
+```json
+{ "v": 1, "id": 1, "op": "control.acquire", "args": { "ttl": 30 } }
+```
+
+3. Read `result.lease` in the answer. Send that number with every later request.
+4. Start the stream. `rateHz` can be 1 to 100:
+
+```json
+{
+  "v": 1,
+  "id": 2,
+  "op": "stream.start",
+  "path": "motion.position",
+  "lease": 1234567890,
+  "args": { "rateHz": 20 }
+}
+```
+
+5. Renew the lease every 10 seconds. The stream stops when the lease runs out:
+
+```json
+{
+  "v": 1,
+  "id": 3,
+  "op": "control.renew",
+  "lease": 1234567890,
+  "args": { "ttl": 30 }
+}
+```
+
+Give every request a new `id`. Its answer repeats that number.
+
+**Read a sample**
+
+Each notification has a 20-byte header (little endian), then the sample as JSON:
+
+| Bytes | Content |
+| ----- | ------- |
+| 0 | Protocol version, 1 |
+| 1 | Stream number |
+| 2-3 | Flags. Bit 0 is set when the payload is JSON |
+| 4-5 | Number of samples |
+| 6-7 | Length of the payload |
+| 8-11 | Sequence number |
+| 12-15 | Time since the OSSM started, in milliseconds |
+| 16-19 | Samples dropped so far |
+
+| Field | Meaning |
+| ----- | ------- |
+| `extensionMm` | Distance from the homed rest position in mm. 0 is fully retracted, and it grows toward fully extended |
+| `travelMm` | The whole travel in mm, as homing measured it. 0 until the OSSM has homed |
+| `positionMm` | The same position in the frame of the last mode used. Its sign and zero point change with the mode, so prefer `extensionMm` |
+| `positionSource` | `rs485` when the motor reports its position, `stepper` when it is counted from the steps |
+
+`100 * extensionMm / travelMm` is the position as a percentage of the travel.
+
 ### Pattern information characteristics
 
 #### Pattern list characteristic
@@ -371,21 +438,21 @@ When in streaming mode (`go:streaming`), the OSSM accepts real-time position com
 **Example commands**
 
 ```
-stream:0:200      # Move to 0% (retracted) in 200ms
-stream:100:150    # Move to 100% (extended) in 150ms
+stream:0:200      # Move to 0% (extended) in 200ms
+stream:100:150    # Move to 100% (retracted) in 150ms
 stream:50:300     # Move to 50% (mid-stroke) in 300ms
 ```
 
 **How it works**
 
 1. Enter streaming mode with `go:streaming`
-2. The OSSM homes to position 0 (fully retracted)
+2. If the OSSM has not homed yet, it homes first and returns to the menu. Wait for the state `menu.idle`, then send `go:streaming` again
 3. Send `stream:<pos>:<time>` commands to control motion
 4. The firmware calculates the required speed to reach the target position within the specified time
 5. Motion uses maximum acceleration for responsive feel
 
 <Note>
-Position 0 represents fully retracted (home), and position 100 represents fully extended. The time parameter indicates how long the motion should take, allowing the OSSM to calculate appropriate speed for smooth playback.
+Positions run as in a funscript: 0 is the most extended point of the stroke, and 100 is the most retracted. The `stroke` and `depth` settings decide where these two points are on the rail. The time parameter indicates how long the motion should take, allowing the OSSM to calculate appropriate speed for smooth playback.
 </Note>
 
 **Requirements**
@@ -457,7 +524,7 @@ FTS uses a compact binary format rather than text commands:
 | 1 | Time high byte | MSB of time in ms |
 | 2 | Time low byte | LSB of time in ms |
 
-**Position mapping**: 0 = fully retracted, 180 = fully extended
+**Position mapping**: 0 = most extended point of the stroke, 180 = most retracted point
 
 **Time format**: 16-bit unsigned integer in big-endian (network byte order)
 
@@ -523,12 +590,14 @@ The OSSM uses a structured UUID namespace for organized expansion.
 522b443a-4f53-534d-1000-420badbabe69  # Primary command
 522b443a-4f53-534d-1010-420badbabe69  # Speed knob configuration
 522b443a-4f53-534d-1020-420badbabe69  # WiFi configuration
+522b443a-4f53-534d-1100-420badbabe69  # Answers to JSON requests
 ```
 </Tab>
 
 <Tab title="State (0x2xxx)">
 ```
 522b443a-4f53-534d-2000-420badbabe69  # Current state
+522b443a-4f53-534d-2300-420badbabe69  # Live position stream
 ```
 </Tab>
 

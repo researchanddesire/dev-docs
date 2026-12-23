@@ -156,7 +156,7 @@ Dankzij de Streaming-modus kunnen externe applicaties via BLE realtime positieop
 ### Hoe streamen werkt
 
 1. Selecteer **Streaming** in het hoofdmenu (of stuur `go:streaming` via BLE)
-2. De OSSM voert homing uit naar positie 0 (volledig ingetrokken) en wacht op commando's
+2. Heeft de OSSM nog niet gehomed, dan doet hij dat eerst en keert hij terug naar het hoofdmenu. Selecteer daarna opnieuw **Streaming**
 3. Externe toepassingen verzenden `stream:<position>:<time>`-opdrachten
 4. De OSSM beweegt binnen de aangegeven tijd naar elke doelpositie
 5. Het display toont de huidige streamingstatus
@@ -167,7 +167,7 @@ sequenceDiagram
     participant OSSM as OSSM
 
     App->>OSSM: go:streaming
-    OSSM->>OSSM: Home to position 0
+    OSSM->>OSSM: Home, if not homed yet
     loop Playback
         App->>OSSM: stream:pos:time
         OSSM->>OSSM: Calculate speed, move
