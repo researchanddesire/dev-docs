@@ -44,33 +44,22 @@ Wenn der Bildschirm der Vorabprüfung erscheint, drehen Sie einfach Ihren Geschw
 
 ## BLE-Trennsicherheit
 
-Wenn Sie Ihr OSSM über Bluetooth steuern, könnte eine unerwartete Trennung dazu führen, dass das Gerät mit hoher Geschwindigkeit läuft. Um dies zu verhindern, umfasst die Firmware ein automatisches Herunterregeln.
+Wenn Sie Ihr OSSM über Bluetooth steuern, könnte eine unerwartete Trennung dazu führen, dass das Gerät mit hoher Geschwindigkeit weiterläuft. Um das zu verhindern, hält das OSSM von selbst an.
 
 ### Wie es funktioniert
 
 Wenn eine BLE-Verbindung verloren geht:
 
-1. Die Firmware erfasst die aktuelle Geschwindigkeit beim Trennen
-2. Nach einer Verzögerung von **1 Sekunde** beginnt das Herunterregeln
-3. Über **2 Sekunden** sinkt die Geschwindigkeit mithilfe einer Ease-in-out-Sinuskurve auf Null
-4. Das Gerät läuft mit Nullgeschwindigkeit weiter, bis es wieder angeschlossen oder manuell gestoppt wird
+1. Das OSSM bemerkt den Verbindungsverlust. Wie schnell, hängt vom Handy oder Computer ab. Es kann einige Sekunden dauern
+2. Das OSSM beendet seinen Modus und hält sofort an. Es gibt kein langsames Herunterregeln. Nur ein gezeichnetes Muster bremst zuerst entlang seiner Zeichnung
+3. Das OSSM wartet im Menü, auch nachdem sich die App wieder verbunden hat
 
-### Warum die Verzögerung?
-
-Die Verzögerung von 1 Sekunde verhindert Fehlauslösungen durch kurzzeitige Signalausfälle. Kurze Störungen führen im Normalbetrieb nicht zu unnötigen Verlangsamungen.
-
-### Rampenkurve
-
-Die Ease-in-out-Sinuskurve sorgt für eine sanfte Verzögerung:
-
-- Startet langsam (sanfte Anfangsverzögerung)
-- Beschleunigt in der Mitte der Rampe
-- Endet langsam (sanfter Endstopp)
-
-Dies fühlt sich natürlicher an als eine lineare Verzögerung und reduziert die mechanische Belastung.
+<Warning>
+Bis das OSSM den Verbindungsverlust bemerkt, bewegt es sich weiter. Halten Sie den Geschwindigkeitsknopf in Reichweite.
+</Warning>
 
 <Note>
-Wenn die Geschwindigkeit beim Verbindungsabbruch bereits Null war, erfolgt kein Herunterregeln – das Gerät bleibt einfach im Ruhezustand.
+Ist ein zweites Gerät verbunden, hält das OSSM nur an, wenn das Gerät weg ist, das es zuletzt gesteuert hat. Eine Referenzfahrt wird nicht abgebrochen.
 </Note>
 
 ### Manuelle Überbrückung
@@ -79,7 +68,7 @@ Die lokalen Bedienelemente (Potentiometer und Encoder) bleiben während und nach
 
 - das Gerät manuell mit dem Geschwindigkeitsknopf stoppen
 - den Encoder lange drücken, um einen Notstopp auszulösen
-- die Verbindung über BLE wiederherstellen, um die Steuerung fortzusetzen
+- die Verbindung über BLE wiederherstellen und den Modus neu starten
 
 ## Sicherheit bei der Referenzfahrt
 

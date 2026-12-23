@@ -44,33 +44,22 @@ If the preflight screen appears, simply turn your speed knob fully counterclockw
 
 ## BLE disconnection safety
 
-When controlling your OSSM via Bluetooth, an unexpected disconnect could leave the device running at high speed. The firmware includes automatic ramp-down to prevent this.
+When controlling your OSSM via Bluetooth, an unexpected disconnect could leave the device running at high speed. To prevent this, the OSSM stops by itself.
 
 ### How it works
 
 When a BLE connection is lost:
 
-1. The firmware captures the current speed at disconnect
-2. After a **1 second delay**, the ramp-down begins
-3. Over **2 seconds**, speed decreases to zero using an ease-in-out-sine curve
-4. The device continues running at zero speed until reconnected or manually stopped
+1. The OSSM notices the lost connection. How soon depends on the phone or computer, and it can take a few seconds
+2. The OSSM ends its mode and stops at once. There is no slow ramp-down. Only a drawn pattern brakes along its drawing first
+3. The OSSM waits in the menu, also after the app has connected again
 
-### Why the delay?
-
-The 1-second delay prevents false triggers from momentary signal dropouts. Brief interference won't cause unnecessary slowdowns during normal operation.
-
-### Ramp curve
-
-The ease-in-out-sine curve provides smooth deceleration:
-
-- Starts slowly (gentle initial deceleration)
-- Accelerates through the middle of the ramp
-- Ends slowly (gentle final stop)
-
-This feels more natural than linear deceleration and reduces mechanical stress.
+<Warning>
+Until the OSSM notices the lost connection, it keeps moving. Keep the speed knob within reach.
+</Warning>
 
 <Note>
-If the speed was already zero when the connection dropped, no ramp occurs—the device simply continues at rest.
+If a second device is connected, the OSSM stops only when the device that last controlled it is gone. Homing is not cut short.
 </Note>
 
 ### Manual override
@@ -79,7 +68,7 @@ Local controls (potentiometer and encoder) remain active during and after discon
 
 - Manually stop the device using the speed knob
 - Long-press the encoder for emergency stop
-- Reconnect via BLE to resume control
+- Reconnect via BLE and start the mode again
 
 ## Homing safety
 

@@ -156,7 +156,7 @@ Le mode Streaming permet aux applications externes d'envoyer des commandes de po
 ### Comment fonctionne le streaming
 
 1. Sélectionnez **Streaming** dans le menu principal (ou envoyez `go:streaming` via BLE)
-2. L’OSSM effectue un référencement vers la position 0 (complètement rétracté) et attend les commandes
+2. Si l’OSSM n’a pas encore fait son référencement, il le fait d’abord et revient au menu principal. Sélectionnez alors de nouveau **Streaming**
 3. Les applications externes envoient des commandes `stream:<position>:<time>`
 4. L'OSSM se déplace vers chaque position cible dans le délai spécifié
 5. L'écran affiche l'état actuel du streaming
@@ -167,7 +167,7 @@ sequenceDiagram
     participant OSSM as OSSM
 
     App->>OSSM: go:streaming
-    OSSM->>OSSM: Home to position 0
+    OSSM->>OSSM: Home, if not homed yet
     loop Playback
         App->>OSSM: stream:pos:time
         OSSM->>OSSM: Calculate speed, move
@@ -188,14 +188,15 @@ Le mode Streaming accepte les commandes provenant de sources externes. Utilisez 
 </Warning>
 
 - L'OSSM valide les commandes entrantes mais s'appuie sur l'application externe pour une planification de mouvement sécurisée.
-- Si la connexion BLE est perdue, l’OSSM réduit progressivement sa vitesse pendant 2 secondes, puis s’arrête.
+- Si la connexion BLE est perdue, l’OSSM s’arrête immédiatement et revient au menu.
 - Les commandes locales restent accessibles : utilisez l'arrêt d'urgence (encodeur à pression longue) si nécessaire
 
 ### Contrôles
 
 En mode Streaming :
-- **Speed knob** : non utilisé pour Streaming (les commandes externes contrôlent le mouvement)
-- **Encoder rotation** : non utilisé pour Streaming
+- **Speed knob** : limite la vitesse, sauf si une application a désactivé cette limite. Il doit être à zéro au démarrage de Streaming
+- **Encoder rotation** : modifie le réglage affiché à l’écran, d’abord la profondeur
+- **Encoder press** : passe au réglage suivant
 - **Long-press encoder** : Arrêt d'urgence et retour au menu
 
 ### Détails techniques
@@ -205,7 +206,7 @@ En mode Streaming :
 | Format de commande | `stream:<position>:<time>` |
 | Plage de positions | 0-100 (pourcentage de course) |
 | Unité de temps | Millisecondes |
-| Micrologiciel minimal | Version 3.0+ |
+| Micrologiciel minimal | 1.0.63 |
 
 <CardGroup cols={2}>
 <Card title="Funscript Player" icon="play" href="/ossm/software/communication/ble#streaming-mode">

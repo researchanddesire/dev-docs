@@ -63,7 +63,7 @@ go:<state>
 | `go:strokeEngine` | - | - | Schakel vanuit het menu naar de Stroke Engine-modus |
 | `go:streaming` | - | - | Schakel vanuit het menu naar de streamingmodus (experimenteel). |
 | `go:menu` | - | - | Keer vanuit elke modus terug naar het hoofdmenu |
-| `stream:<pos>:<time>` | pos, time | pos: 0-100, time: ms | Een positiecommando verzenden in streamingmodus (experimenteel) |
+| `stream:<pos>:<time>` | pos, time | pos: 0-100, time: 0-60000 ms | Een positiecommando verzenden in streamingmodus (experimenteel) |
 
 **Reactieformaat**
 
@@ -148,7 +148,7 @@ rekening houdend met de transmissietijd en eventuele vertragingen die inherent z
 
 <Tab title="Uitgeschakeld">
 Indien ingesteld op `false`, voert de OSSM opdrachten uit zodra ze worden ontvangen. Opdrachten die te laat aankomen, worden te laat uitgevoerd.
-Opdrachten die vroeg aankomen, worden uitgevoerd wanneer de vorige opdracht is voltooid.
+Een opdracht die vroeg aankomt, neemt het meteen over als hij in dezelfde richting doorgaat. Keert hij om, dan wacht hij tot de vorige opdracht is voltooid.
 
 </Tab>
 </Tabs>
@@ -273,6 +273,8 @@ Abonneer u op deze kenmerken om de huidige status van de OSSM te controleren.
 | `strokeEngine.preflight` | Voorafgaande controles |
 | `strokeEngine.pattern` | Patroonselectie |
 | `streaming` | Streamingmodus (experimenteel) |
+| `streaming.idle` | Streaming, klaar voor positieopdrachten |
+| `streaming.preflight` | Wacht tot de snelheidsknop op nul staat |
 | `update` | Update-modus |
 | `update.checking` | Controleren op updates |
 | `update.updating` | Update wordt uitgevoerd |
@@ -295,6 +297,75 @@ Zie [OSSM.h](https://github.com/researchanddesire/OSSM/blob/main/software/firmwa
 - Statuswijzigingen leiden tot onmiddellijke meldingen
 - Periodieke meldingen elke 1000 ms als er geen statuswijziging plaatsvindt
 - Meldingen stoppen als er geen clients zijn verbonden
+
+#### Live positiestream
+
+Vanaf firmware 1.0.73 stuurt de OSSM ook doorlopend waar hij zich bevindt, op een schaal die in elke modus gelijk blijft.
+
+**De stream starten**
+
+De stream heeft de besturingstoestemming (`lease`) nodig, die maar één apparaat tegelijk kan hebben.
+
+1. Abonneer u op `522b443a-4f53-534d-1100-420badbabe69` (antwoorden) en `522b443a-4f53-534d-2300-420badbabe69` (stream).
+2. Vraag de toestemming aan. Schrijf dit naar het primaire commandokenmerk. `ttl` is in seconden, hoogstens 30:
+
+```json
+{ "v": 1, "id": 1, "op": "control.acquire", "args": { "ttl": 30 } }
+```
+
+3. Lees `result.lease` in het antwoord. Stuur dat getal mee met elk volgend verzoek.
+4. Start de stream. `rateHz` kan 1 tot 100 zijn:
+
+```json
+{
+  "v": 1,
+  "id": 2,
+  "op": "stream.start",
+  "path": "motion.position",
+  "lease": 1234567890,
+  "args": { "rateHz": 20 }
+}
+```
+
+5. Verleng de toestemming elke 10 seconden. De stream stopt als de toestemming verloopt:
+
+```json
+{
+  "v": 1,
+  "id": 3,
+  "op": "control.renew",
+  "lease": 1234567890,
+  "args": { "ttl": 30 }
+}
+```
+
+Geef elk verzoek een nieuwe `id`. Het antwoord herhaalt dat getal.
+
+**Een meting lezen**
+
+Elke melding begint met een header van 20 bytes (little endian), gevolgd door de meting als JSON:
+
+| Bytes | Inhoud |
+| ----- | ------- |
+| 0 | Protocolversie, 1 |
+| 1 | Nummer van de stream |
+| 2-3 | Vlaggen. Bit 0 staat aan als de inhoud JSON is |
+| 4-5 | Aantal metingen |
+| 6-7 | Lengte van de inhoud |
+| 8-11 | Volgnummer |
+| 12-15 | Tijd sinds de start van de OSSM, in milliseconden |
+| 16-19 | Tot nu toe weggevallen metingen |
+
+Een meting is iets meer dan 300 bytes lang, plus de header. De verbinding heeft een pakketgrootte (MTU) nodig waar die in past. Is die kleiner, dan ontbreekt het einde van de JSON. Vergelijk daarom de ontvangen lengte met bytes 6-7.
+
+| Veld | Betekenis |
+| ----- | ------- |
+| `extensionMm` | Afstand tot de rustpositie na het homen in mm. 0 is volledig ingetrokken en de waarde loopt op tot volledig uitgeschoven |
+| `travelMm` | De hele slaglengte in mm, zoals het homen die heeft gemeten. 0 zolang de OSSM nog niet gehomed is |
+| `positionMm` | Dezelfde positie in het assenstelsel van de laatst gebruikte modus. Het teken en het nulpunt veranderen met de modus, gebruik daarom liever `extensionMm` |
+| `positionSource` | `rs485` als de motor zijn positie doorgeeft, `stepper` als die uit de stappen wordt geteld |
+
+`100 * extensionMm / travelMm` is de positie als percentage van de slaglengte. Zolang de OSSM nog niet gehomed is, is `travelMm` 0. Controleer dat voordat u deelt.
 
 ### Kenmerken van patrooninformatie
 
@@ -366,31 +437,32 @@ In de streamingmodus (`go:streaming`) accepteert de OSSM real-time positieopdrac
 | -------- | ----- |
 | Formaat | `stream:<position>:<time>` |
 | Positie | 0-100 (percentage van de slag) |
-| Tijd | Milliseconden om de doelpositie te bereiken |
+| Tijd | Milliseconden om de doelpositie te bereiken, 0-60000. De OSSM negeert een opdracht met een langere tijd |
 
 **Voorbeeldopdrachten**
 
 ```
-stream:0:200      # Move to 0% (retracted) in 200ms
-stream:100:150    # Move to 100% (extended) in 150ms
+stream:0:200      # Move to 0% (extended) in 200ms
+stream:100:150    # Move to 100% (retracted) in 150ms
 stream:50:300     # Move to 50% (mid-stroke) in 300ms
 ```
 
 **Hoe het werkt**
 
 1. Ga naar de streamingmodus met `go:streaming`
-2. De OSSM homet naar positie 0 (volledig ingetrokken)
-3. Verzend `stream:<pos>:<time>`-opdrachten om beweging te besturen
-4. De firmware berekent de vereiste snelheid om de doelpositie binnen de opgegeven tijd te bereiken
-5. De beweging gebruikt maximale versnelling voor een responsief gevoel
+2. Heeft de OSSM nog niet gehomed, dan doet hij dat eerst en keert hij terug naar het menu. Wacht op de status `menu.idle` en stuur dan opnieuw `go:streaming`
+3. Wacht op de status `streaming.idle`. In `streaming.preflight` wacht de OSSM tot de snelheidsknop op nul staat
+4. Stel de snelheid in met `set:speed:<value>`. Streaming begint met snelheid 0, en een positie die bij snelheid 0 aankomt, gaat verloren. Zolang de snelheidsknop de limiet is, draait u die ook omhoog
+5. Verzend `stream:<pos>:<time>`-opdrachten om beweging te besturen
+6. De firmware berekent de vereiste snelheid om de doelpositie binnen de opgegeven tijd te bereiken. `set:speed` begrenst de snelheid en `set:sensation` de versnelling. Een beweging die niet binnen die tijd past, wordt korter
 
 <Note>
-Positie 0 staat voor volledig ingetrokken (thuis), en positie 100 staat voor volledig uitgeschoven. De tijdparameter geeft aan hoe lang de beweging moet duren, waardoor de OSSM de juiste snelheid kan berekenen voor een soepele weergave.
+De posities lopen zoals in een funscript: 0 is het verst uitgeschoven punt van de slag en 100 het verst ingetrokken punt. De instellingen `stroke` en `depth` bepalen waar die twee punten op de rail liggen. Bij het starten van Streaming staan beide op 50. De tijdparameter geeft aan hoe lang de beweging moet duren, waardoor de OSSM de juiste snelheid kan berekenen voor een soepele weergave.
 </Note>
 
 **Vereisten**
 
-- Firmwareversie 3.0 of hoger
+- Firmware 1.0.63 of nieuwer
 - OSSM moet in streamingmodus staan ​​(status: `streaming` of `streaming.idle`)
 - Commando's verzonden via het primaire commandokenmerk
 
@@ -457,7 +529,7 @@ FTS gebruikt een compact binair formaat in plaats van tekstopdrachten:
 | 1 | Tijd hoge byte | MSB van tijd in ms |
 | 2 | Tijd lage byte | LSB van tijd in ms |
 
-**Positietoewijzing**: 0 = volledig ingetrokken, 180 = volledig uitgeschoven
+**Positietoewijzing**: 0 = verst uitgeschoven punt van de slag, 180 = verst ingetrokken punt
 
 **Tijdnotatie**: 16-bit geheel getal zonder teken in big-endian (volgorde van netwerkbytes)
 
@@ -523,12 +595,14 @@ De OSSM gebruikt een gestructureerde UUID-naamruimte voor georganiseerde uitbrei
 522b443a-4f53-534d-1000-420badbabe69  # Primary command
 522b443a-4f53-534d-1010-420badbabe69  # Speed knob configuration
 522b443a-4f53-534d-1020-420badbabe69  # WiFi configuration
+522b443a-4f53-534d-1100-420badbabe69  # Antwoorden op JSON-verzoeken
 ```
 </Tab>
 
 <Tab title="Toestand (0x2xxx)">
 ```
 522b443a-4f53-534d-2000-420badbabe69  # Current state
+522b443a-4f53-534d-2300-420badbabe69  # Live positiestream
 ```
 </Tab>
 
@@ -552,7 +626,7 @@ De OSSM gebruikt een gestructureerde UUID-naamruimte voor georganiseerde uitbrei
 
 | Instelling | Waarde |
 | ------- | ----- |
-| Apparaatnaam | `OSSM` |
+| Apparaatnaam | `OSSM`, of de naam die de eigenaar heeft gekozen |
 | Service-UUID's | Primaire service + Apparaatinformatieservice |
 | Advertising-interval | 20-40 ms (geoptimaliseerd voor betrouwbaarheid) |
 | Automatische herstart | Advertising wordt hervat wanneer alle clients de verbinding verbreken |
@@ -571,23 +645,22 @@ De OSSM maakt gebruik van "Just Works"-koppeling voor gebruiksgemak. Iedereen bi
 
 ### Veiligheid bij verbreking
 
-Wanneer een BLE-verbinding onverwacht wordt verbroken, verlaagt de OSSM automatisch de snelheid om ongecontroleerde werking te voorkomen.
+Wanneer een BLE-verbinding verloren gaat, stopt de OSSM vanzelf om ongecontroleerde werking te voorkomen.
 
-**Uitloopgedrag:**
+**Wat er gebeurt:**
 
-1. Verbindingsverlies gedetecteerd
-2. **1 seconde vertraging** — zorgt voor korte signaaluitval zonder triggering
-3. **2 seconden afbouw** — de snelheid neemt af van de huidige waarde naar nul met een ease-in-out-sinecurve
-4. Het apparaat blijft op nulsnelheid totdat het opnieuw wordt aangesloten of handmatig wordt gestopt
+1. De OSSM merkt dat de verbinding weg is. Hoe snel, hangt af van de supervision timeout die het verbonden apparaat heeft ingesteld. Het kan enkele seconden duren
+2. Heeft dat apparaat de beweging als laatste bestuurd, of is er geen ander apparaat verbonden, dan beëindigt de OSSM zijn modus en stopt hij meteen. Er is geen wachttijd en geen geleidelijke afbouw. Alleen een getekend patroon remt eerst af langs zijn tekening
+3. De OSSM wacht in het menu (status: `menu.idle`), ook nadat het apparaat weer verbinding heeft gemaakt
 
 <Info>
-De ease-in-out-sinecurve zorgt voor een soepele vertraging die natuurlijk aanvoelt en de mechanische belasting vermindert. Als de snelheid bij het ontkoppelen al nul was, vindt er geen afbouw plaats.
+Homen wordt niet afgebroken. Het loopt door tot het einde.
 </Info>
 
 **Overwegingen voor clients:**
 
 - Implementeer verbindingsmonitoring om verbroken verbindingen snel te detecteren
-- Overweeg automatische herverbindingslogica
+- Lees na het opnieuw verbinden de status. Start een modus pas weer als de persoon bij de OSSM dat wil
 - Lokale bedieningselementen (potentiometer, encoder) blijven actief tijdens en na het ontkoppelen
 - Gebruikers kunnen handmatig stoppen via de snelheidsknop of lang indrukken voor een noodstop
 
@@ -599,7 +672,7 @@ Volg deze stappen om een ​​verbinding tot stand te brengen en uw OSSM te bed
 
 <Steps>
 <Step title="Scan naar het apparaat">
-Scan naar BLE-apparaten met de naam "OSSM".
+Scan naar BLE-apparaten die de service `522b443a-4f53-534d-0001-420badbabe69` aanbieden. De naam is alleen `OSSM` zolang de eigenaar die niet heeft gewijzigd.
 
 <Check>
 Apparaat verschijnt in scanresultaten.
@@ -655,8 +728,7 @@ Begin met het verzenden van opdrachten om de OSSM te besturen.
 ```javascript Web Bluetooth (JavaScript)
 // Connect to OSSM
 const device = await navigator.bluetooth.requestDevice({
-  filters: [{ name: "OSSM" }],
-  optionalServices: ["522b443a-4f53-534d-0001-420badbabe69"],
+  filters: [{ services: ["522b443a-4f53-534d-0001-420badbabe69"] }],
 });
 
 const server = await device.gatt.connect();
@@ -711,7 +783,7 @@ console.log("Available patterns:", patternList);
 ```python Python (bleak)
 import asyncio
 import json
-from bleak import BleakClient
+from bleak import BleakClient, BleakScanner
 
 SERVICE_UUID = "522b443a-4f53-534d-0001-420badbabe69"
 COMMAND_UUID = "522b443a-4f53-534d-1000-420badbabe69"
@@ -725,7 +797,13 @@ def state_callback(sender, data):
     print(f"State update: {state}")
 
 async def connect_to_ossm():
-    async with BleakClient("OSSM") as client:
+    device = await BleakScanner.find_device_by_filter(
+        lambda _, advertisement: SERVICE_UUID in advertisement.service_uuids
+    )
+    if device is None:
+        raise RuntimeError("No OSSM found")
+
+    async with BleakClient(device) as client:
         # Subscribe to state updates
         await client.start_notify(STATE_UUID, state_callback)
 

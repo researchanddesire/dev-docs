@@ -156,7 +156,7 @@ Streaming mode allows external applications to send real-time position commands 
 ### How streaming works
 
 1. Select **Streaming** from the main menu (or send `go:streaming` via BLE)
-2. The OSSM homes to position 0 (fully retracted) and waits for commands
+2. If the OSSM has not homed yet, it homes first and returns to the main menu. Then select **Streaming** again
 3. External applications send `stream:<position>:<time>` commands
 4. The OSSM moves to each target position within the specified time
 5. The display shows the current streaming state
@@ -167,7 +167,7 @@ sequenceDiagram
     participant OSSM as OSSM
 
     App->>OSSM: go:streaming
-    OSSM->>OSSM: Home to position 0
+    OSSM->>OSSM: Home, if not homed yet
     loop Playback
         App->>OSSM: stream:pos:time
         OSSM->>OSSM: Calculate speed, move
@@ -188,14 +188,15 @@ Streaming mode accepts commands from external sources. Only use applications you
 </Warning>
 
 - The OSSM validates incoming commands but relies on the external application for safe motion planning
-- If the BLE connection is lost, the OSSM ramps down speed over 2 seconds and stops
+- If the BLE connection is lost, the OSSM stops at once and returns to the menu
 - Local controls remain accessible—use the emergency stop (long-press encoder) if needed
 
 ### Controls
 
 While in Streaming mode:
-- **Speed knob**: Not used for streaming (external commands control motion)
-- **Encoder rotation**: Not used for streaming
+- **Speed knob**: Limits the speed, unless an app has switched that off. It has to be at zero when Streaming starts
+- **Encoder rotation**: Changes the setting on the screen, depth first
+- **Encoder press**: Goes to the next setting
 - **Long-press encoder**: Emergency stop and return to menu
 
 ### Technical details
@@ -205,7 +206,7 @@ While in Streaming mode:
 | Command format | `stream:<position>:<time>` |
 | Position range | 0-100 (percentage of stroke) |
 | Time unit | Milliseconds |
-| Minimum firmware | Version 3.0+ |
+| Minimum firmware | 1.0.63 |
 
 <CardGroup cols={2}>
 <Card title="Funscript Player" icon="play" href="/ossm/software/communication/ble#streaming-mode">
