@@ -63,7 +63,7 @@ go:<state>
 | `go:strokeEngine` | - | - | Wechseln Sie im Menü in den Stroke Engine-Modus |
 | `go:streaming` | - | - | Wechseln Sie über das Menü in den Streaming-Modus (experimentell). |
 | `go:menu` | - | - | Von jedem Modus aus zum Hauptmenü zurückkehren |
-| `stream:<pos>:<time>` | pos, time | pos: 0-100, time: ms | Senden Sie einen Positionsbefehl im Streaming-Modus (experimentell) |
+| `stream:<pos>:<time>` | pos, time | pos: 0-100, time: 0-60000 ms | Senden Sie einen Positionsbefehl im Streaming-Modus (experimentell) |
 
 **Antwortformat**
 
@@ -148,7 +148,7 @@ um die Übertragungszeit und etwaige Verzögerungen des Funscripts selbst zu ber
 
 <Tab title="Deaktiviert">
 Bei der Einstellung `false` führt der OSSM Befehle aus, sobald sie empfangen werden. Verspätet eintreffende Befehle werden verspätet ausgeführt.
-Befehle, die früher eintreffen, werden ausgeführt, wenn der vorherige Befehl beendet ist.
+Ein Befehl, der früher eintrifft, übernimmt sofort, wenn er in derselben Richtung weiterführt. Kehrt er um, wartet er, bis der vorherige Befehl beendet ist.
 
 </Tab>
 </Tabs>
@@ -273,6 +273,8 @@ Abonnieren Sie diese Merkmale, um den aktuellen Zustand des OSSM zu überwachen.
 | `strokeEngine.preflight` | Vorabprüfungen |
 | `strokeEngine.pattern` | Musterauswahl |
 | `streaming` | Streaming-Modus (experimentell) |
+| `streaming.idle` | Streaming, bereit für Positionsbefehle |
+| `streaming.preflight` | Wartet, bis der Geschwindigkeitsknopf auf null steht |
 | `update` | Update-Modus |
 | `update.checking` | Suche nach Updates |
 | `update.updating` | Aktualisierung läuft |
@@ -354,6 +356,8 @@ Jede Benachrichtigung beginnt mit einem 20 Byte langen Header (Little Endian), d
 | 12-15 | Zeit seit dem Start des OSSM in Millisekunden |
 | 16-19 | Bisher ausgelassene Messwerte |
 
+Ein Messwert ist etwas über 300 Byte lang, dazu kommt der Header. Die Verbindung braucht eine Paketgröße (MTU), in die er passt. Ist sie kleiner, fehlt das Ende des JSON. Vergleichen Sie deshalb die empfangene Länge mit den Bytes 6-7.
+
 | Feld | Bedeutung |
 | ----- | ------- |
 | `extensionMm` | Abstand von der Ruheposition nach dem Homing in mm. 0 ist vollständig eingefahren, der Wert wächst bis vollständig ausgefahren |
@@ -361,7 +365,7 @@ Jede Benachrichtigung beginnt mit einem 20 Byte langen Header (Little Endian), d
 | `positionMm` | Dieselbe Position im Bezugssystem des zuletzt verwendeten Modus. Vorzeichen und Nullpunkt wechseln mit dem Modus, nutzen Sie daher besser `extensionMm` |
 | `positionSource` | `rs485`, wenn der Motor seine Position meldet, `stepper`, wenn sie aus den Schritten gezählt wird |
 
-`100 * extensionMm / travelMm` ist die Position in Prozent des Weges.
+`100 * extensionMm / travelMm` ist die Position in Prozent des Weges. Vor dem ersten Homing ist `travelMm` 0. Prüfen Sie den Wert also, bevor Sie teilen.
 
 ### Musterinformationsmerkmale
 
@@ -433,7 +437,7 @@ Im Streaming-Modus (`go:streaming`) akzeptiert das OSSM Echtzeit-Positionsbefehl
 | -------- | ----- |
 | Format | `stream:<position>:<time>` |
 | Position | 0-100 (Prozentsatz des Hubs) |
-| Zeit | Millisekunden bis zum Erreichen der Zielposition |
+| Zeit | Millisekunden bis zum Erreichen der Zielposition, 0-60000. Einen Befehl mit einer längeren Zeit ignoriert das OSSM |
 
 **Beispielbefehle**
 
@@ -447,17 +451,18 @@ stream:50:300     # Move to 50% (mid-stroke) in 300ms
 
 1. Wechseln Sie mit `go:streaming` in den Streaming-Modus
 2. Hat das OSSM noch keine Referenzfahrt gemacht, macht es zuerst eine und kehrt ins Menü zurück. Warten Sie auf den Zustand `menu.idle` und senden Sie dann erneut `go:streaming`
-3. Senden Sie `stream:<pos>:<time>`-Befehle, um die Bewegung zu steuern
-4. Die Firmware berechnet die erforderliche Geschwindigkeit, um die Zielposition innerhalb der vorgegebenen Zeit zu erreichen
-5. Die Bewegung nutzt maximale Beschleunigung für ein reaktionsfreudiges Gefühl
+3. Warten Sie auf den Zustand `streaming.idle`. In `streaming.preflight` wartet das OSSM, bis der Geschwindigkeitsknopf auf null steht
+4. Stellen Sie mit `set:speed:<value>` die Geschwindigkeit ein. Streaming beginnt mit Geschwindigkeit 0, und eine Position, die bei Geschwindigkeit 0 eintrifft, geht verloren. Solange der Geschwindigkeitsknopf die Obergrenze ist, drehen Sie auch ihn auf
+5. Senden Sie `stream:<pos>:<time>`-Befehle, um die Bewegung zu steuern
+6. Die Firmware berechnet die erforderliche Geschwindigkeit, um die Zielposition innerhalb der vorgegebenen Zeit zu erreichen. `set:speed` begrenzt die Geschwindigkeit und `set:sensation` die Beschleunigung. Eine Bewegung, die in dieser Zeit nicht zu schaffen ist, wird kürzer
 
 <Note>
-Die Positionen laufen wie in einem Funscript: 0 ist der am weitesten ausgefahrene Punkt des Hubs, 100 der am weitesten eingefahrene. Wo diese beiden Punkte auf der Schiene liegen, bestimmen die Einstellungen `stroke` und `depth`. Der Zeitparameter gibt an, wie lange die Bewegung dauern sollte, sodass der OSSM die geeignete Geschwindigkeit für eine reibungslose Wiedergabe berechnen kann.
+Die Positionen laufen wie in einem Funscript: 0 ist der am weitesten ausgefahrene Punkt des Hubs, 100 der am weitesten eingefahrene. Wo diese beiden Punkte auf der Schiene liegen, bestimmen die Einstellungen `stroke` und `depth`. Beim Start von Streaming stehen beide auf 50. Der Zeitparameter gibt an, wie lange die Bewegung dauern sollte, sodass der OSSM die geeignete Geschwindigkeit für eine reibungslose Wiedergabe berechnen kann.
 </Note>
 
 **Anforderungen**
 
-- Firmware-Version 3.0 oder höher
+- Firmware 1.0.63 oder neuer
 - OSSM muss sich im Streaming-Modus befinden (Status: `streaming` oder `streaming.idle`).
 - Befehle, die über das primäre Befehlsmerkmal gesendet werden
 
@@ -621,7 +626,7 @@ Das OSSM verwendet einen strukturierten UUID-Namespace für die organisierte Erw
 
 | Einstellung | Wert |
 | ------- | ----- |
-| Gerätename | `OSSM` |
+| Gerätename | `OSSM` oder der Name, den der Besitzer gewählt hat |
 | Dienst-UUIDs | Primärer Dienst + Geräteinformationsdienst |
 | Advertising-Intervall | 20–40 ms (optimiert für Zuverlässigkeit) |
 | Automatischer Neustart | Advertising wird fortgesetzt, wenn alle Clients die Verbindung trennen |
@@ -640,23 +645,22 @@ Das OSSM verwendet zur Vereinfachung der Verwendung die „Just Works“-Kopplun
 
 ### Sicherheit bei Verbindungstrennung
 
-Wenn eine BLE-Verbindung unerwartet verloren geht, verringert das OSSM automatisch die Geschwindigkeit, um einen außer Kontrolle geratenen Betrieb zu verhindern.
+Wenn eine BLE-Verbindung verloren geht, hält das OSSM von selbst an, um einen außer Kontrolle geratenen Betrieb zu verhindern.
 
-**Ramp-Down-Verhalten:**
+**Was geschieht:**
 
-1. Verbindungsverlust festgestellt
-2. **1 Sekunde Verzögerung** – ermöglicht kurze Signalausfälle ohne Auslösung
-3. **2-Sekunden-Rampe** – Die Geschwindigkeit nimmt mithilfe der Ease-in-out-Sinuskurve vom aktuellen Wert auf Null ab
-4. Das Gerät fährt mit der Geschwindigkeit Null weiter, bis es wieder verbunden oder manuell gestoppt wird
+1. Das OSSM bemerkt den Verbindungsverlust. Wie schnell, hängt vom Supervision-Timeout ab, den das verbundene Gerät eingestellt hat. Es kann einige Sekunden dauern
+2. Hat dieses Gerät die Bewegung zuletzt gesteuert oder ist kein anderes Gerät verbunden, beendet das OSSM seinen Modus und hält sofort an. Es gibt keine Wartezeit und kein langsames Herunterregeln. Nur ein gezeichnetes Muster bremst zuerst entlang seiner Zeichnung
+3. Das OSSM wartet im Menü (Status: `menu.idle`), auch nachdem sich das Gerät wieder verbunden hat
 
 <Info>
-Die Ease-in-out-Sinuskurve sorgt für eine sanfte Verzögerung, die sich natürlich anfühlt und die mechanische Belastung reduziert. Wenn die Geschwindigkeit beim Trennen bereits Null war, erfolgt keine Rampe.
+Ein laufendes Homing wird nicht abgebrochen. Es läuft bis zum Ende.
 </Info>
 
 **Überlegungen für Clients:**
 
 - Implementieren Sie eine Verbindungsüberwachung, um Verbindungsabbrüche schnell zu erkennen
-- Erwägen Sie die automatische Wiederverbindungslogik
+- Lesen Sie nach dem Wiederverbinden den Status. Starten Sie einen Modus erst wieder, wenn die Person am OSSM das möchte
 - Die lokalen Bedienelemente (Potentiometer, Encoder) bleiben während und nach der Trennung aktiv
 - Benutzer können manuell über den Geschwindigkeitsknopf anhalten oder für einen Notstopp lange drücken
 
@@ -668,7 +672,7 @@ Befolgen Sie diese Schritte, um eine Verbindung herzustellen und mit der Steueru
 
 <Steps>
 <Step title="Suchen Sie nach dem Gerät">
-Suchen Sie nach BLE-Geräten mit dem Namen „OSSM“.
+Suchen Sie nach BLE-Geräten, die den Dienst `522b443a-4f53-534d-0001-420badbabe69` anbieten. Der Name lautet nur so lange `OSSM`, bis der Besitzer ihn ändert.
 
 <Check>
 Das Gerät wird in den Scanergebnissen angezeigt.
@@ -724,8 +728,7 @@ Beginnen Sie mit dem Senden von Befehlen zur Steuerung des OSSM.
 ```javascript Web Bluetooth (JavaScript)
 // Connect to OSSM
 const device = await navigator.bluetooth.requestDevice({
-  filters: [{ name: "OSSM" }],
-  optionalServices: ["522b443a-4f53-534d-0001-420badbabe69"],
+  filters: [{ services: ["522b443a-4f53-534d-0001-420badbabe69"] }],
 });
 
 const server = await device.gatt.connect();
@@ -780,7 +783,7 @@ console.log("Available patterns:", patternList);
 ```python Python (bleak)
 import asyncio
 import json
-from bleak import BleakClient
+from bleak import BleakClient, BleakScanner
 
 SERVICE_UUID = "522b443a-4f53-534d-0001-420badbabe69"
 COMMAND_UUID = "522b443a-4f53-534d-1000-420badbabe69"
@@ -794,7 +797,13 @@ def state_callback(sender, data):
     print(f"State update: {state}")
 
 async def connect_to_ossm():
-    async with BleakClient("OSSM") as client:
+    device = await BleakScanner.find_device_by_filter(
+        lambda _, advertisement: SERVICE_UUID in advertisement.service_uuids
+    )
+    if device is None:
+        raise RuntimeError("No OSSM found")
+
+    async with BleakClient(device) as client:
         # Subscribe to state updates
         await client.start_notify(STATE_UUID, state_callback)
 

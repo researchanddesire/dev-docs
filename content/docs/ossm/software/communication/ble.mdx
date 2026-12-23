@@ -63,7 +63,7 @@ go:<state>
 | `go:strokeEngine` | - | - | Switch to stroke engine mode from the menu |
 | `go:streaming` | - | - | Switch to streaming mode (experimental) from the menu |
 | `go:menu` | - | - | Return to main menu from any mode |
-| `stream:<pos>:<time>` | pos, time | pos: 0-100, time: ms | Send a position command in streaming mode (experimental) |
+| `stream:<pos>:<time>` | pos, time | pos: 0-100, time: 0-60000 ms | Send a position command in streaming mode (experimental) |
 
 **Response format**
 
@@ -147,8 +147,8 @@ to account for transmission time and any delay inherent to the funscript itself.
 </Tab>
 
 <Tab title="Disabled">
-When set to `false`, the OSSM will execute commands as they are received. Commands that arrive late will be executed late. Commands
-that arrive early will be executed when the prior command has finished.
+When set to `false`, the OSSM will execute commands as they are received. Commands that arrive late will be executed late. A command
+that arrives early takes over at once if it goes on in the same direction. If it turns back, it waits until the prior command has finished.
 
 </Tab>
 </Tabs>
@@ -273,6 +273,8 @@ Subscribe to these characteristics to monitor the OSSM's current state.
 | `strokeEngine.preflight` | Pre-flight checks |
 | `strokeEngine.pattern` | Pattern selection |
 | `streaming` | Streaming mode (experimental) |
+| `streaming.idle` | Streaming, ready for position commands |
+| `streaming.preflight` | Waits until the speed knob is at zero |
 | `update` | Update mode |
 | `update.checking` | Checking for updates |
 | `update.updating` | Update in progress |
@@ -354,6 +356,8 @@ Each notification has a 20-byte header (little endian), then the sample as JSON:
 | 12-15 | Time since the OSSM started, in milliseconds |
 | 16-19 | Samples dropped so far |
 
+A sample is a bit over 300 bytes, plus the header. The connection needs a packet size (MTU) that fits it. If it is smaller, the end of the JSON is missing, so compare the length you received with bytes 6-7.
+
 | Field | Meaning |
 | ----- | ------- |
 | `extensionMm` | Distance from the homed rest position in mm. 0 is fully retracted, and it grows toward fully extended |
@@ -361,7 +365,7 @@ Each notification has a 20-byte header (little endian), then the sample as JSON:
 | `positionMm` | The same position in the frame of the last mode used. Its sign and zero point change with the mode, so prefer `extensionMm` |
 | `positionSource` | `rs485` when the motor reports its position, `stepper` when it is counted from the steps |
 
-`100 * extensionMm / travelMm` is the position as a percentage of the travel.
+`100 * extensionMm / travelMm` is the position as a percentage of the travel. Until the OSSM has homed, `travelMm` is 0, so check it before you divide.
 
 ### Pattern information characteristics
 
@@ -433,7 +437,7 @@ When in streaming mode (`go:streaming`), the OSSM accepts real-time position com
 | -------- | ----- |
 | Format | `stream:<position>:<time>` |
 | Position | 0-100 (percentage of stroke) |
-| Time | Milliseconds to reach the target position |
+| Time | Milliseconds to reach the target position, 0-60000. The OSSM ignores a command with a longer time |
 
 **Example commands**
 
@@ -447,17 +451,18 @@ stream:50:300     # Move to 50% (mid-stroke) in 300ms
 
 1. Enter streaming mode with `go:streaming`
 2. If the OSSM has not homed yet, it homes first and returns to the menu. Wait for the state `menu.idle`, then send `go:streaming` again
-3. Send `stream:<pos>:<time>` commands to control motion
-4. The firmware calculates the required speed to reach the target position within the specified time
-5. Motion uses maximum acceleration for responsive feel
+3. Wait for the state `streaming.idle`. In `streaming.preflight` the OSSM waits until the speed knob is at zero
+4. Set the speed with `set:speed:<value>`. Streaming starts at speed 0, and a position that arrives at speed 0 is lost. While the speed knob is the limit, turn it up as well
+5. Send `stream:<pos>:<time>` commands to control motion
+6. The firmware calculates the required speed to reach the target position within the specified time. `set:speed` limits the speed and `set:sensation` the acceleration. A move that can't be made in that time gets shorter
 
 <Note>
-Positions run as in a funscript: 0 is the most extended point of the stroke, and 100 is the most retracted. The `stroke` and `depth` settings decide where these two points are on the rail. The time parameter indicates how long the motion should take, allowing the OSSM to calculate appropriate speed for smooth playback.
+Positions run as in a funscript: 0 is the most extended point of the stroke, and 100 is the most retracted. The `stroke` and `depth` settings decide where these two points are on the rail. Streaming starts with both at 50. The time parameter indicates how long the motion should take, allowing the OSSM to calculate appropriate speed for smooth playback.
 </Note>
 
 **Requirements**
 
-- Firmware version 3.0 or later
+- Firmware 1.0.63 or newer
 - OSSM must be in streaming mode (state: `streaming` or `streaming.idle`)
 - Commands sent via the primary command characteristic
 
@@ -621,7 +626,7 @@ The OSSM uses a structured UUID namespace for organized expansion.
 
 | Setting | Value |
 | ------- | ----- |
-| Device Name | `OSSM` |
+| Device Name | `OSSM`, or the name its owner has chosen |
 | Service UUIDs | Primary service + Device Information Service |
 | Advertising Interval | 20-40ms (optimized for reliability) |
 | Auto-restart | Advertising resumes when all clients disconnect |
@@ -640,23 +645,22 @@ The OSSM uses "Just Works" pairing for ease of use. Anyone within BLE range can 
 
 ### Disconnection safety
 
-When a BLE connection is lost unexpectedly, the OSSM automatically ramps down speed to prevent runaway operation.
+When a BLE connection is lost, the OSSM stops by itself to prevent runaway operation.
 
-**Ramp-down behavior:**
+**What happens:**
 
-1. Connection lost detected
-2. **1 second delay** — allows for brief signal dropouts without triggering
-3. **2 second ramp** — speed decreases from current value to zero using ease-in-out-sine curve
-4. Device continues at zero speed until reconnected or manually stopped
+1. The OSSM notices the lost connection. How soon depends on the supervision timeout that the connected device has set, and it can take a few seconds
+2. If that device was the last one to control the motion, or if no other device is connected, the OSSM ends its mode and stops at once. There is no delay and no slow ramp-down. Only a drawn pattern brakes along its drawing first
+3. The OSSM waits in the menu (state: `menu.idle`), also after the device has connected again
 
 <Info>
-The ease-in-out-sine curve provides smooth deceleration that feels natural and reduces mechanical stress. If speed was already zero at disconnect, no ramp occurs.
+Homing is not cut short. It goes on to its end.
 </Info>
 
 **Client considerations:**
 
 - Implement connection monitoring to detect disconnects quickly
-- Consider automatic reconnection logic
+- After a reconnect, read the state. Start a mode again only when the person at the OSSM wants it
 - Local controls (potentiometer, encoder) remain active during and after disconnect
 - Users can manually stop via the speed knob or long-press for emergency stop
 
@@ -668,7 +672,7 @@ Follow these steps to establish a connection and begin controlling your OSSM:
 
 <Steps>
 <Step title="Scan for the device">
-Scan for BLE devices with the name "OSSM".
+Scan for BLE devices that offer the service `522b443a-4f53-534d-0001-420badbabe69`. The name is `OSSM` only as long as the owner hasn't changed it.
 
 <Check>
 Device appears in scan results.
@@ -724,8 +728,7 @@ Begin sending commands to control the OSSM.
 ```javascript Web Bluetooth (JavaScript)
 // Connect to OSSM
 const device = await navigator.bluetooth.requestDevice({
-  filters: [{ name: "OSSM" }],
-  optionalServices: ["522b443a-4f53-534d-0001-420badbabe69"],
+  filters: [{ services: ["522b443a-4f53-534d-0001-420badbabe69"] }],
 });
 
 const server = await device.gatt.connect();
@@ -780,7 +783,7 @@ console.log("Available patterns:", patternList);
 ```python Python (bleak)
 import asyncio
 import json
-from bleak import BleakClient
+from bleak import BleakClient, BleakScanner
 
 SERVICE_UUID = "522b443a-4f53-534d-0001-420badbabe69"
 COMMAND_UUID = "522b443a-4f53-534d-1000-420badbabe69"
@@ -794,7 +797,13 @@ def state_callback(sender, data):
     print(f"State update: {state}")
 
 async def connect_to_ossm():
-    async with BleakClient("OSSM") as client:
+    device = await BleakScanner.find_device_by_filter(
+        lambda _, advertisement: SERVICE_UUID in advertisement.service_uuids
+    )
+    if device is None:
+        raise RuntimeError("No OSSM found")
+
+    async with BleakClient(device) as client:
         # Subscribe to state updates
         await client.start_notify(STATE_UUID, state_callback)
 

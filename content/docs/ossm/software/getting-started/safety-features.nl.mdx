@@ -44,33 +44,22 @@ Als het scherm van de voorafgaande veiligheidscontrole verschijnt, draait u eenv
 
 ## BLE-ontkoppelingsveiligheid
 
-Wanneer u uw OSSM via Bluetooth bedient, kan een onverwachte ontkoppeling ertoe leiden dat het apparaat op hoge snelheid draait. De firmware bevat een automatische terugregeling om dit te voorkomen.
+Wanneer u uw OSSM via Bluetooth bedient, kan het apparaat na een onverwachte ontkoppeling op hoge snelheid blijven draaien. Om dat te voorkomen, stopt de OSSM vanzelf.
 
 ### Hoe het werkt
 
 Wanneer een BLE-verbinding verloren gaat:
 
-1. De firmware legt de huidige snelheid vast bij het verbreken van de verbinding
-2. Na een vertraging van **1 seconde** begint de terugregeling
-3. Gedurende **2 seconden** neemt de snelheid af naar nul met behulp van een ease-in-out-sinuscurve
-4. Het apparaat blijft op nulsnelheid draaien totdat het opnieuw wordt aangesloten of handmatig wordt gestopt
+1. De OSSM merkt dat de verbinding weg is. Hoe snel, hangt af van de telefoon of computer. Het kan enkele seconden duren
+2. De OSSM beëindigt zijn modus en stopt meteen. Er is geen geleidelijke afbouw. Alleen een getekend patroon remt eerst af langs zijn tekening
+3. De OSSM wacht in het menu, ook nadat de app weer verbinding heeft gemaakt
 
-### Waarom de vertraging?
-
-De vertraging van 1 seconde voorkomt valse triggers door tijdelijke signaaluitval. Korte interferentie zal tijdens normaal gebruik geen onnodige snelheidsverlagingen veroorzaken.
-
-### Terugregelcurve
-
-De ease-in-out-sinuscurve zorgt voor een soepele vertraging:
-
-- Start langzaam (zachte initiële vertraging)
-- Versnelt in het midden van de terugregeling
-- Eindigt langzaam (zachte eindstop)
-
-Dit voelt natuurlijker aan dan lineaire vertraging en vermindert mechanische belasting.
+<Warning>
+Zolang de OSSM het verlies van de verbinding niet heeft gemerkt, blijft hij bewegen. Houd de snelheidsknop binnen handbereik.
+</Warning>
 
 <Note>
-Als de snelheid al nul was toen de verbinding werd verbroken, vindt er geen terugregeling plaats; het apparaat blijft gewoon in rust.
+Is er een tweede apparaat verbonden, dan stopt de OSSM alleen als het apparaat weg is dat hem als laatste heeft bestuurd. Homen wordt niet afgebroken.
 </Note>
 
 ### Handmatig ingrijpen
@@ -79,7 +68,7 @@ Lokale bedieningselementen (potentiometer en encoder) blijven actief tijdens en 
 
 - het apparaat handmatig met de snelheidsknop stoppen
 - de encoder lang ingedrukt houden voor een noodstop
-- opnieuw verbinding maken via BLE om de controle te hervatten
+- opnieuw verbinding maken via BLE en de modus opnieuw starten
 
 ## Veiligheid bij homing
 

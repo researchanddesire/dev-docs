@@ -44,33 +44,22 @@ Si l'écran de vérification préalable apparaît, tournez simplement votre bout
 
 ## Sécurité de déconnexion BLE
 
-Lorsque vous contrôlez votre OSSM via Bluetooth, une déconnexion inattendue pourrait faire fonctionner l'appareil à grande vitesse. Le micrologiciel inclut une réduction automatique de la vitesse pour éviter cela.
+Lorsque vous contrôlez votre OSSM via Bluetooth, une déconnexion inattendue pourrait laisser l'appareil fonctionner à grande vitesse. Pour éviter cela, l'OSSM s'arrête de lui-même.
 
 ### Comment ça marche
 
 Lorsqu'une connexion BLE est perdue :
 
-1. Le micrologiciel capture la vitesse actuelle à la déconnexion
-2. Après un délai de **1 seconde**, la réduction commence
-3. Pendant **2 secondes**, la vitesse diminue jusqu'à zéro à l'aide d'une courbe sinusoïdale ease-in-out
-4. L'appareil continue de fonctionner à vitesse nulle jusqu'à ce qu'il soit reconnecté ou arrêté manuellement
+1. L'OSSM remarque la perte de connexion. Le délai dépend du téléphone ou de l'ordinateur et peut atteindre quelques secondes
+2. L'OSSM quitte son mode et s'arrête immédiatement. Il n'y a pas de ralentissement progressif. Seul un motif dessiné freine d'abord en suivant son tracé
+3. L'OSSM attend dans le menu, même une fois l'application reconnectée
 
-### Pourquoi ce délai ?
-
-Le délai d'une seconde empêche les faux déclenchements dus à des pertes momentanées de signal. De brèves interférences ne provoqueront pas de ralentissements inutiles pendant le fonctionnement normal.
-
-### Courbe de rampe
-
-La courbe sinusoïdale ease-in-out permet une décélération en douceur :
-
-- Démarre lentement (légère décélération initiale)
-- Accélère au milieu de la rampe
-- Se termine lentement (arrêt final doux)
-
-Cela semble plus naturel qu’une décélération linéaire et réduit les contraintes mécaniques.
+<Warning>
+Tant que l'OSSM n'a pas remarqué la perte de connexion, il continue de bouger. Gardez le bouton de vitesse à portée de main.
+</Warning>
 
 <Note>
-Si la vitesse était déjà nulle lorsque la connexion a été interrompue, aucune rampe ne se produit : l'appareil continue simplement au repos.
+Si un deuxième appareil est connecté, l'OSSM ne s'arrête que lorsque l'appareil qui l'a commandé en dernier a disparu. Un référencement en cours n'est pas interrompu.
 </Note>
 
 ### Intervention manuelle
@@ -79,7 +68,7 @@ Les commandes locales (potentiomètre et encodeur) restent actives pendant et ap
 
 - arrêter manuellement l'appareil à l'aide du bouton de vitesse
 - appuyer longuement sur l'encodeur pour l'arrêt d'urgence
-- vous reconnecter via BLE pour reprendre le contrôle
+- vous reconnecter via BLE et relancer le mode
 
 ## Sécurité du référencement
 

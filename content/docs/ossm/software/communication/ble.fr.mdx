@@ -63,7 +63,7 @@ go:<state>
 | `go:strokeEngine` | - | - | Passer en mode Stroke Engine depuis le menu |
 | `go:streaming` | - | - | Passer en mode streaming (expérimental) depuis le menu |
 | `go:menu` | - | - | Revenir au menu principal depuis n'importe quel mode |
-| `stream:<pos>:<time>` | pos, time | pos: 0-100, time: ms | Envoyer une commande de position en mode streaming (expérimental) |
+| `stream:<pos>:<time>` | pos, time | pos: 0-100, time: 0-60000 ms | Envoyer une commande de position en mode streaming (expérimental) |
 
 **Format de réponse**
 
@@ -148,7 +148,7 @@ afin de tenir compte du temps de transmission et de tout retard inhérent au fun
 
 <Tab title="Désactivé">
 Lorsqu'il est défini sur `false`, l'OSSM exécute les commandes dès leur réception. Les commandes arrivées en retard sont exécutées en retard.
-Les commandes qui arrivent tôt sont exécutées lorsque la commande précédente est terminée.
+Une commande qui arrive tôt prend le relais immédiatement si elle continue dans le même sens. Si elle repart dans l'autre sens, elle attend que la commande précédente soit terminée.
 
 </Tab>
 </Tabs>
@@ -273,6 +273,8 @@ Abonnez-vous à ces caractéristiques pour surveiller l'état actuel de l'OSSM.
 | `strokeEngine.preflight` | Vérifications préalables |
 | `strokeEngine.pattern` | Sélection de motif |
 | `streaming` | Mode streaming (expérimental) |
+| `streaming.idle` | Streaming, prêt à recevoir des positions |
+| `streaming.preflight` | Attend que le bouton de vitesse soit à zéro |
 | `update` | Mode mise à jour |
 | `update.checking` | Vérification des mises à jour |
 | `update.updating` | Mise à jour en cours |
@@ -354,6 +356,8 @@ Chaque notification commence par un en-tête de 20 octets (little endian), suivi
 | 12-15 | Temps écoulé depuis le démarrage de l'OSSM, en millisecondes |
 | 16-19 | Mesures perdues jusqu'ici |
 
+Une mesure fait un peu plus de 300 octets, sans compter l'en-tête. La connexion a besoin d'une taille de paquet (MTU) suffisante. Si elle est plus petite, la fin du JSON manque : comparez donc la longueur reçue avec les octets 6-7.
+
 | Champ | Signification |
 | ----- | ------- |
 | `extensionMm` | Distance en mm depuis la position de repos après la prise de référence. 0 correspond à une rétraction complète, et la valeur augmente jusqu'à l'extension complète |
@@ -361,7 +365,7 @@ Chaque notification commence par un en-tête de 20 octets (little endian), suivi
 | `positionMm` | La même position dans le repère du dernier mode utilisé. Son signe et son point zéro changent avec le mode : préférez `extensionMm` |
 | `positionSource` | `rs485` quand le moteur communique sa position, `stepper` quand elle est comptée à partir des pas |
 
-`100 * extensionMm / travelMm` donne la position en pourcentage de la course.
+`100 * extensionMm / travelMm` donne la position en pourcentage de la course. Tant que l'OSSM n'a pas fait sa prise de référence, `travelMm` vaut 0 : vérifiez-le avant de diviser.
 
 ### Caractéristiques des informations sur les motifs
 
@@ -433,7 +437,7 @@ En mode streaming (`go:streaming`), l'OSSM accepte les commandes de position en 
 | -------- | ----- |
 | Format | `stream:<position>:<time>` |
 | Position | 0-100 (pourcentage de la course) |
-| Temps | Millisecondes pour atteindre la position cible |
+| Temps | Millisecondes pour atteindre la position cible, 0-60000. L'OSSM ignore une commande dont le temps est plus long |
 
 **Exemples de commandes**
 
@@ -447,17 +451,18 @@ stream:50:300     # Move to 50% (mid-stroke) in 300ms
 
 1. Entrez en mode streaming avec `go:streaming`
 2. Si l'OSSM n'a pas encore fait son référencement, il le fait d'abord et revient au menu. Attendez l'état `menu.idle`, puis envoyez de nouveau `go:streaming`
-3. Envoyez des commandes `stream:<pos>:<time>` pour contrôler le mouvement
-4. Le firmware calcule la vitesse requise pour atteindre la position cible dans le temps spécifié
-5. Le mouvement utilise une accélération maximale pour une sensation de réactivité
+3. Attendez l'état `streaming.idle`. Dans l'état `streaming.preflight`, l'OSSM attend que le bouton de vitesse soit à zéro
+4. Réglez la vitesse avec `set:speed:<value>`. Le streaming commence à la vitesse 0, et une position qui arrive à la vitesse 0 est perdue. Tant que le bouton de vitesse sert de limite, montez-le aussi
+5. Envoyez des commandes `stream:<pos>:<time>` pour contrôler le mouvement
+6. Le firmware calcule la vitesse requise pour atteindre la position cible dans le temps spécifié. `set:speed` limite la vitesse et `set:sensation` l'accélération. Un mouvement impossible à faire dans ce temps est raccourci
 
 <Note>
-Les positions suivent le même sens que dans un funscript : 0 est le point le plus étendu de la course et 100 le point le plus rétracté. Les réglages `stroke` et `depth` déterminent où se trouvent ces deux points sur le rail. Le paramètre de temps indique la durée du mouvement, permettant à l’OSSM de calculer la vitesse appropriée pour une lecture fluide.
+Les positions suivent le même sens que dans un funscript : 0 est le point le plus étendu de la course et 100 le point le plus rétracté. Les réglages `stroke` et `depth` déterminent où se trouvent ces deux points sur le rail. Au démarrage du streaming, les deux sont à 50. Le paramètre de temps indique la durée du mouvement, permettant à l’OSSM de calculer la vitesse appropriée pour une lecture fluide.
 </Note>
 
 **Exigences**
 
-- Version du micrologiciel 3.0 ou ultérieure
+- Micrologiciel 1.0.63 ou plus récent
 - OSSM doit être en mode streaming (état : `streaming` ou `streaming.idle`)
 - Commandes envoyées via la caractéristique de commande principale
 
@@ -621,7 +626,7 @@ L'OSSM utilise un espace de noms UUID structuré pour une expansion organisée.
 
 | Paramètre | Valeur |
 | ------- | ----- |
-| Nom de l'appareil | `OSSM` |
+| Nom de l'appareil | `OSSM`, ou le nom choisi par son propriétaire |
 | UUID des services | Service principal + Service d'informations sur les appareils |
 | Intervalle de diffusion | 20-40 ms (optimisé pour la fiabilité) |
 | Redémarrage automatique | La diffusion reprend lorsque tous les clients se déconnectent |
@@ -640,23 +645,22 @@ L'OSSM utilise le couplage « Just Works » pour faciliter son utilisation. Tout
 
 ### Sécurité de déconnexion
 
-Lorsqu'une connexion BLE est perdue de manière inattendue, l'OSSM réduit automatiquement la vitesse pour éviter un fonctionnement incontrôlable.
+Lorsqu'une connexion BLE est perdue, l'OSSM s'arrête de lui-même pour éviter un fonctionnement incontrôlable.
 
-**Comportement de décélération :**
+**Ce qui se passe :**
 
-1. Connexion perdue détectée
-2. **Délai d'une seconde** — permet de brèves interruptions de signal sans déclenchement
-3. **Rampe de 2 secondes** — la vitesse diminue de la valeur actuelle à zéro à l'aide d'une courbe sinusoïdale à accélération/décélération progressive
-4. L'appareil continue à vitesse nulle jusqu'à ce qu'il soit reconnecté ou arrêté manuellement
+1. L'OSSM remarque la perte de connexion. Le délai dépend du supervision timeout défini par l'appareil connecté et peut atteindre quelques secondes
+2. Si cet appareil était le dernier à commander le mouvement, ou si aucun autre appareil n'est connecté, l'OSSM quitte son mode et s'arrête immédiatement. Il n'y a ni attente ni ralentissement progressif. Seul un motif dessiné freine d'abord en suivant son tracé
+3. L'OSSM attend dans le menu (état : `menu.idle`), même une fois l'appareil reconnecté
 
 <Info>
-La courbe sinusoïdale à accélération/décélération progressive offre une décélération douce qui semble naturelle et réduit les contraintes mécaniques. Si la vitesse était déjà nulle au moment de la déconnexion, aucune rampe ne se produit.
+Une prise de référence en cours n'est pas interrompue. Elle va jusqu'au bout.
 </Info>
 
-**Considérations pour les clients :**
+**Considérations pour les clients :**
 
 - Mettre en œuvre une surveillance des connexions pour détecter rapidement les déconnexions
-- Envisagez une logique de reconnexion automatique
+- Après une reconnexion, lisez l'état. Ne relancez un mode que si la personne qui utilise l'OSSM le souhaite
 - Les commandes locales (potentiomètre, encodeur) restent actives pendant et après la déconnexion
 - Les utilisateurs peuvent arrêter manuellement via le bouton de vitesse ou appuyer longuement pour un arrêt d'urgence
 
@@ -668,7 +672,7 @@ Suivez ces étapes pour établir une connexion et commencer à contrôler votre 
 
 <Steps>
 <Step title="Rechercher l'appareil">
-Recherchez les appareils BLE portant le nom « OSSM ».
+Recherchez les appareils BLE qui proposent le service `522b443a-4f53-534d-0001-420badbabe69`. Le nom reste `OSSM` tant que son propriétaire ne l'a pas changé.
 
 <Check>
 L'appareil apparaît dans les résultats de l'analyse.
@@ -724,8 +728,7 @@ Commencez à envoyer des commandes pour contrôler l’OSSM.
 ```javascript Web Bluetooth (JavaScript)
 // Connect to OSSM
 const device = await navigator.bluetooth.requestDevice({
-  filters: [{ name: "OSSM" }],
-  optionalServices: ["522b443a-4f53-534d-0001-420badbabe69"],
+  filters: [{ services: ["522b443a-4f53-534d-0001-420badbabe69"] }],
 });
 
 const server = await device.gatt.connect();
@@ -780,7 +783,7 @@ console.log("Available patterns:", patternList);
 ```python Python (bleak)
 import asyncio
 import json
-from bleak import BleakClient
+from bleak import BleakClient, BleakScanner
 
 SERVICE_UUID = "522b443a-4f53-534d-0001-420badbabe69"
 COMMAND_UUID = "522b443a-4f53-534d-1000-420badbabe69"
@@ -794,7 +797,13 @@ def state_callback(sender, data):
     print(f"State update: {state}")
 
 async def connect_to_ossm():
-    async with BleakClient("OSSM") as client:
+    device = await BleakScanner.find_device_by_filter(
+        lambda _, advertisement: SERVICE_UUID in advertisement.service_uuids
+    )
+    if device is None:
+        raise RuntimeError("No OSSM found")
+
+    async with BleakClient(device) as client:
         # Subscribe to state updates
         await client.start_notify(STATE_UUID, state_callback)
 

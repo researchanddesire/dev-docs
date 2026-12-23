@@ -188,14 +188,15 @@ De streamingmodus accepteert opdrachten van externe bronnen. Gebruik alleen appl
 </Warning>
 
 - De OSSM valideert binnenkomende opdrachten, maar vertrouwt op de externe applicatie voor veilige bewegingsplanning
-- Als de BLE-verbinding verloren gaat, verlaagt de OSSM de snelheid gedurende 2 seconden en stopt dan
+- Als de BLE-verbinding verloren gaat, stopt de OSSM meteen en keert hij terug naar het menu
 - Lokale bedieningselementen blijven toegankelijk: gebruik indien nodig de noodstop (encoder lang indrukken).
 
 ### Bedieningselementen
 
 In de streamingmodus:
-- **Speed knob**: Niet gebruikt voor Streaming (externe opdrachten regelen de beweging)
-- **Encoder rotation**: Niet gebruikt voor Streaming
+- **Speed knob**: Begrenst de snelheid, tenzij een app dat heeft uitgezet. Bij het starten van Streaming moet hij op nul staan
+- **Encoder rotation**: Verandert de instelling op het scherm, eerst de diepte
+- **Encoder press**: Gaat naar de volgende instelling
 - **Long-press encoder**: Noodstop en terugkeren naar het menu
 
 ### Technische details
@@ -205,7 +206,7 @@ In de streamingmodus:
 | Commando-indeling | `stream:<position>:<time>` |
 | Positiebereik | 0-100 (percentage van de slag) |
 | Tijdseenheid | Milliseconden |
-| Minimale firmware | Versie 3.0+ |
+| Minimale firmware | 1.0.63 |
 
 <CardGroup cols={2}>
 <Card title="Funscript Player" icon="play" href="/ossm/software/communication/ble#streaming-mode">
