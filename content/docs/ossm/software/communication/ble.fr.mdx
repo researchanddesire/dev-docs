@@ -649,7 +649,7 @@ Lorsqu'une connexion BLE est perdue, l'OSSM s'arrête de lui-même pour éviter 
 
 **Ce qui se passe :**
 
-1. L'OSSM remarque la perte de connexion. Le délai dépend du supervision timeout défini par l'appareil connecté et peut atteindre quelques secondes
+1. L'OSSM remarque la perte de connexion. Le délai dépend du supervision timeout défini par l'appareil connecté. Avec un ordinateur Windows, il peut atteindre environ 10 secondes
 2. Si cet appareil était le dernier à commander le mouvement, ou si aucun autre appareil n'est connecté, l'OSSM quitte son mode et s'arrête immédiatement. Il n'y a ni attente ni ralentissement progressif. Seul un motif dessiné freine d'abord en suivant son tracé
 3. L'OSSM attend dans le menu (état : `menu.idle`), même une fois l'appareil reconnecté
 

@@ -649,7 +649,7 @@ When a BLE connection is lost, the OSSM stops by itself to prevent runaway opera
 
 **What happens:**
 
-1. The OSSM notices the lost connection. How soon depends on the supervision timeout that the connected device has set, and it can take a few seconds
+1. The OSSM notices the lost connection. How soon depends on the supervision timeout that the connected device has set. With a Windows computer it can take about 10 seconds
 2. If that device was the last one to control the motion, or if no other device is connected, the OSSM ends its mode and stops at once. There is no delay and no slow ramp-down. Only a drawn pattern brakes along its drawing first
 3. The OSSM waits in the menu (state: `menu.idle`), also after the device has connected again
 

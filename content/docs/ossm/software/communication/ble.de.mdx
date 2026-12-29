@@ -649,7 +649,7 @@ Wenn eine BLE-Verbindung verloren geht, hält das OSSM von selbst an, um einen a
 
 **Was geschieht:**
 
-1. Das OSSM bemerkt den Verbindungsverlust. Wie schnell, hängt vom Supervision-Timeout ab, den das verbundene Gerät eingestellt hat. Es kann einige Sekunden dauern
+1. Das OSSM bemerkt den Verbindungsverlust. Wie schnell, hängt vom Supervision-Timeout ab, den das verbundene Gerät eingestellt hat. Bei einem Windows-Computer kann es etwa 10 Sekunden dauern
 2. Hat dieses Gerät die Bewegung zuletzt gesteuert oder ist kein anderes Gerät verbunden, beendet das OSSM seinen Modus und hält sofort an. Es gibt keine Wartezeit und kein langsames Herunterregeln. Nur ein gezeichnetes Muster bremst zuerst entlang seiner Zeichnung
 3. Das OSSM wartet im Menü (Status: `menu.idle`), auch nachdem sich das Gerät wieder verbunden hat
 
