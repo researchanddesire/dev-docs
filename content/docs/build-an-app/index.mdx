@@ -20,7 +20,7 @@ to copy a personal API token. Users can disconnect your app in their R+D setting
 | Recognize a connected R+D account | Account identity and public profile fields                           | `profile:read`                                                          |
 | Show Lockbox activity             | Devices, templates, sessions, and current lock state                 | `lkbx:read`                                                             |
 | Manage a lock session             | Start or end a lock and adjust durations within existing permissions | `lkbx:control`; add `lkbx:keyholders` to assign keyholders at the start |
-| Build a training companion        | DTT devices, templates, session history, and statistics              | `dtt:read`; add `dtt:write` to edit or activate templates               |
+| Build a training companion        | DTT devices, templates, session history, and statistics              | `dtt:read`; add `dtt:write` to create, edit or activate templates       |
 | List OSSM devices                 | OSSM device information                                              | `ossm:read`                                                             |
 
 Request only what your feature needs. The user may approve fewer permissions than
