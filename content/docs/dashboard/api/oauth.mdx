@@ -102,7 +102,7 @@ curl "$ISSUER/api/v1/users/me" -H "Authorization: Bearer $ACCESS_TOKEN"
 | `lkbx:control`    | Start/end locks and adjust durations within existing permissions                               |
 | `lkbx:keyholders` | Assign keyholders when starting a lock; also requires `lkbx:control`                           |
 | `dtt:read`        | DTT devices, templates, history and statistics                                                 |
-| `dtt:write`       | Edit and activate DTT templates                                                                |
+| `dtt:write`       | Create, edit and activate DTT templates                                                        |
 | `ossm:read`       | OSSM device information; no remote control                                                     |
 | `shared:access`   | Extend granted product scopes to accounts the user can manage, including accounts linked later |
 | `offline_access`  | Receive rotating refresh tokens                                                                |
